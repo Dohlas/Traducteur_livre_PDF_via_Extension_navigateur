@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LectorFR — Lecteur PDF Bilingue</title>
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body class="theme-light mode-split">
+  <header class="toolbar">
+    <div class="toolbar-left">
+      <img src="icons/icon48.png" alt="LectorFR" class="toolbar-logo">
+      <button id="btn-pick-file" class="tool-btn" title="Ouvrir un fichier PDF">
+        📂 Ouvrir PDF
+      </button>
+      <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
+      <span id="book-title" class="book-title">Aucun livre ouvert</span>
+    </div>
+
+    <div class="toolbar-center">
+      <div class="page-nav">
+        <span>Page</span>
+        <input type="number" id="page-input" min="1" value="1" disabled>
+        <span id="page-total">/ 0</span>
+      </div>
+
+      <div class="segmented-control" role="group" aria-label="Mode d'affichage">
+        <button class="seg-btn active" data-mode="split" title="PDF et traduction côte à côte">Bilingue</button>
+        <button class="seg-btn" data-mode="translation" title="Lecture en français uniquement">Français</button>
+        <button class="seg-btn" data-mode="pdf" title="PDF original uniquement">PDF</button>
+      </div>
+    </div>
+
+    <div class="toolbar-right">
+      <button id="btn-auto-translate" class="tool-btn active" title="Traduire automatiquement au défilement">
+        ⚡ Auto-traduction : ON
+      </button>
+      <div class="font-controls">
+        <button id="btn-font-dec" class="tool-btn icon-only" title="Réduire la police">A-</button>
+        <button id="btn-font-inc" class="tool-btn icon-only" title="Agrandir la police">A+</button>
+      </div>
+      <select id="theme-select" class="tool-select" title="Thème de lecture">
+        <option value="light">☀️ Clair</option>
+        <option value="sepia">📜 Sépia</option>
+        <option value="dark">🌙 Sombre</option>
+      </select>
+      <button id="btn-settings" class="tool-btn icon-only" title="Paramètres de traduction">⚙️</button>
+    </div>
+  </header>
+
+  <main id="main-container">
+    <div id="dropzone" class="dropzone">
+      <div class="dropzone-card">
+        <img src="icons/icon128.png" alt="LectorFR" class="dropzone-icon">
+        <h1>LectorFR — Lecteur PDF Bilingue</h1>
+        <p>
+          Lisez vos livres en anglais en toute fluidité. Les pages sont traduites automatiquement en français au fur et à mesure que vous défilez.
+        </p>
+        <button id="btn-dropzone-pick" class="primary-btn">
+          Choisir un fichier PDF sur mon ordinateur
+        </button>
+        <p class="dropzone-hint">ou glissez-déposez votre fichier PDF ici</p>
+      </div>
+    </div>
+
+    <div id="pages-container" class="pages-container hidden"></div>
+  </main>
+
+  <div id="status-toast" class="status-toast hidden"></div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Paramètres de traduction</h2>
+        <button id="btn-close-settings" class="close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Langue du livre (source)</span>
+          <select id="set-source-lang">
+            <option value="en">Anglais (en)</option>
+            <option value="fr">Français (fr)</option>
+            <option value="es">Espagnol (es)</option>
+            <option value="zh-CN">Chinois simplifié (zh-CN)</option>
+            <option value="hi">Hindi (hi)</option>
+            <option value="ar">Arabe (ar)</option>
+            <option value="pt">Portugais (pt)</option>
+            <option value="bn">Bengali (bn)</option>
+            <option value="ru">Russe (ru)</option>
+            <option value="ja">Japonais (ja)</option>
+            <option value="de">Allemand (de)</option>
+            <option value="it">Italien (it)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Langue de traduction (cible)</span>
+          <select id="set-target-lang">
+            <option value="fr">Français (fr)</option>
+            <option value="en">Anglais (en)</option>
+            <option value="es">Espagnol (es)</option>
+            <option value="zh-CN">Chinois simplifié (zh-CN)</option>
+            <option value="hi">Hindi (hi)</option>
+            <option value="ar">Arabe (ar)</option>
+            <option value="pt">Portugais (pt)</option>
+            <option value="bn">Bengali (bn)</option>
+            <option value="ru">Russe (ru)</option>
+            <option value="ja">Japonais (ja)</option>
+            <option value="de">Allemand (de)</option>
+            <option value="it">Italien (it)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Moteur de traduction</span>
+          <select id="set-engine">
+            <option value="auto">Auto — Cloud gratuit (léger pour le PC)</option>
+            <option value="gemini">Gemini API — Cloud (qualité littéraire, clé requise)</option>
+            <option value="local">Chrome IA locale — Hors ligne (utilise votre PC)</option>
+          </select>
+        </label>
+
+        <label id="gemini-key-field" class="field hidden">
+          <span>Clé API Gemini (stockée localement)</span>
+          <input type="password" id="set-gemini-key" placeholder="AIza...">
+        </label>
+
+        <div class="modal-actions">
+          <button id="btn-clear-cache" class="tool-btn">Vider le cache</button>
+          <button id="btn-save-settings" class="primary-btn">Enregistrer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>

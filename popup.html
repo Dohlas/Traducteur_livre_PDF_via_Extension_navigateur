@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>LectorFR</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 320px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      padding: 16px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .logo {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+    }
+    h1 {
+      font-size: 16px;
+      font-weight: 700;
+      color: #1e293b;
+    }
+    .subtitle {
+      font-size: 12px;
+      color: #64748b;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .btn {
+      width: 100%;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    .btn:active { transform: scale(0.99); }
+    .btn-primary {
+      background: #2563eb;
+      color: #ffffff;
+      margin-bottom: 8px;
+    }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-secondary {
+      background: #e2e8f0;
+      color: #1e293b;
+    }
+    .btn-secondary:hover { background: #cbd5e1; }
+    .hidden { display: none !important; }
+    .info {
+      font-size: 11.5px;
+      color: #475569;
+      line-height: 1.45;
+    }
+    .badge {
+      display: inline-block;
+      background: #dbeafe;
+      color: #1e40af;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <img src="icons/icon48.png" alt="LectorFR" class="logo">
+    <div>
+      <h1>LectorFR</h1>
+      <div class="subtitle">Traducteur PDF au défilement</div>
+    </div>
+  </div>
+
+  <div id="pdf-detected-card" class="card hidden">
+    <p class="info" style="margin-bottom: 10px;">
+      Un fichier PDF est ouvert dans cet onglet.
+    </p>
+    <button id="btn-open-current" class="btn btn-primary">
+      Traduire ce PDF maintenant
+    </button>
+  </div>
+
+  <div class="card">
+    <button id="btn-open-reader" class="btn btn-primary">
+      Ouvrir un PDF depuis mon PC
+    </button>
+    <p class="info">
+      Glissez-déposez n'importe quel livre PDF dans le lecteur pour le traduire automatiquement en français au fil de votre lecture.
+    </p>
+    <div id="engine-badge" class="badge">Moteur : Auto (Gratuit)</div>
+  </div>
+
+  <p id="file-tip" class="info hidden" style="color: #64748b;">
+    Astuce : pour ouvrir un PDF local (<code>file://</code>) directement depuis son onglet, activez « Autoriser l'accès aux URL de fichier » dans <code>chrome://extensions</code>.
+  </p>
+
+  <script src="popup.js"></script>
+</body>
+</html>
