@@ -1,5 +1,5 @@
 import * as pdfjsLib from './lib/pdf.min.mjs';
-import { translateParagraphs, clearTranslationCache } from './translator.js';
+import { translateBlocks, clearTranslationCache } from './translator.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   typeof chrome !== 'undefined' && chrome.runtime?.getURL
@@ -45,7 +45,20 @@ const btnAutoTranslate = document.getElementById('btn-auto-translate');
 const btnFontDec = document.getElementById('btn-font-dec');
 const btnFontInc = document.getElementById('btn-font-inc');
 const themeSelect = document.getElementById('theme-select');
+const btnDownload = document.getElementById('btn-download');
 const modeButtons = document.querySelectorAll('.seg-btn');
+
+// Download modal
+const downloadModal = document.getElementById('download-modal');
+const btnCloseDownload = document.getElementById('btn-close-download');
+const btnCancelDownload = document.getElementById('btn-cancel-download');
+const btnStartDownload = document.getElementById('btn-start-download');
+const downloadSummary = document.getElementById('download-summary');
+const dlScope = document.getElementById('dl-scope');
+const dlFormat = document.getElementById('dl-format');
+const dlProgressWrap = document.getElementById('dl-progress-wrap');
+const dlProgressFill = document.getElementById('dl-progress-fill');
+const dlProgressText = document.getElementById('dl-progress-text');
 
 // Settings modal
 const settingsModal = document.getElementById('settings-modal');
@@ -60,11 +73,13 @@ const setGeminiKey = document.getElementById('set-gemini-key');
 const geminiKeyField = document.getElementById('gemini-key-field');
 
 let pdfDoc = null;
+let currentBookTitle = 'livre';
 let currentBookKey = '';
-let pageStates = new Map(); // pageNum -> { row, canvasRendered, translated, translating, visible }
+let pageStates = new Map(); // pageNum -> { row, canvasRendered, translated, translating, visible, translatedBlocks }
 let observer = null;
 let translationQueue = [];
 let activeTranslations = 0;
+let cancelExportRequested = false;
 const MAX_CONCURRENT_TRANSLATIONS = 1;
 
 let settings = {
@@ -178,6 +193,7 @@ async function loadPdfSource(source, title) {
     pagesContainer.innerHTML = '';
 
     pdfDoc = await pdfjsLib.getDocument(source).promise;
+    currentBookTitle = title.replace(/\.pdf$/i, '');
     currentBookKey = `progress_${title}_${pdfDoc.numPages}`;
 
     bookTitleEl.textContent = title;
@@ -185,6 +201,7 @@ async function loadPdfSource(source, title) {
     pageTotalEl.textContent = `/ ${pdfDoc.numPages}`;
     pageInput.max = pdfDoc.numPages;
     pageInput.disabled = false;
+    btnDownload.disabled = false;
 
     dropzone.classList.add('hidden');
     pagesContainer.classList.remove('hidden');
@@ -337,10 +354,11 @@ async function renderPdfPage(pageNum) {
   }
 }
 
-// --- Smart Paragraph Extraction ---
-async function extractParagraphsFromPage(pageNum) {
+// --- Structured Block Extraction (Headings, Lists, Code, Paragraphs) ---
+async function extractStructuredBlocksFromPage(pageNum) {
   const page = await pdfDoc.getPage(pageNum);
   const textContent = await page.getTextContent();
+  const styles = textContent.styles || {};
   const items = textContent.items.filter((item) => item.str && item.str.trim().length > 0);
   if (!items.length) return [];
 
@@ -351,14 +369,14 @@ async function extractParagraphsFromPage(pageNum) {
     return a.transform[4] - b.transform[4];
   });
 
-  // Group into lines
+  // Group into visual lines
   const lines = [];
   let currentLine = [];
   let currentY = null;
 
   for (const item of items) {
     const y = item.transform[5];
-    const h = Math.abs(item.transform[3]) || 12;
+    const h = Math.abs(item.transform[3]) || Math.abs(item.transform[0]) || 12;
     if (currentY === null || Math.abs(y - currentY) <= Math.max(3, h * 0.45)) {
       currentLine.push(item);
       if (currentY === null) currentY = y;
@@ -372,28 +390,58 @@ async function extractParagraphsFromPage(pageNum) {
     lines.push({ y: currentY, items: currentLine });
   }
 
-  // Convert lines to text with x-bounds
-  const textLines = lines.map((line) => {
-    line.items.sort((a, b) => a.transform[4] - b.transform[4]);
-    let text = '';
-    let prevEnd = null;
-    for (const item of line.items) {
-      const x = item.transform[4];
-      if (prevEnd !== null && x - prevEnd > 2 && !text.endsWith(' ') && !item.str.startsWith(' ')) {
-        text += ' ';
+  // Convert lines to structured line metadata
+  const textLines = lines
+    .map((line) => {
+      line.items.sort((a, b) => a.transform[4] - b.transform[4]);
+      let text = '';
+      let prevEnd = null;
+      let fontSizeSum = 0;
+      let monoChars = 0;
+      let totalChars = 0;
+
+      for (const item of line.items) {
+        const x = item.transform[4];
+        if (prevEnd !== null && x - prevEnd > 2 && !text.endsWith(' ') && !item.str.startsWith(' ')) {
+          text += ' ';
+        }
+        text += item.str;
+        prevEnd = x + (item.width || 0);
+
+        const len = item.str.trim().length;
+        const h = Math.abs(item.transform[3]) || Math.abs(item.transform[0]) || 12;
+        fontSizeSum += h * len;
+        totalChars += len;
+
+        const fontFamily = (styles[item.fontName]?.fontFamily || item.fontName || '').toLowerCase();
+        if (/mono|courier|consolas|menlo|code|fixed/.test(fontFamily)) {
+          monoChars += len;
+        }
       }
-      text += item.str;
-      prevEnd = x + (item.width || 0);
-    }
-    return {
-      y: line.y,
-      text: text.replace(/\s+/g, ' ').trim()
-    };
-  }).filter((l) => l.text.length > 0);
+
+      const cleanText = text.replace(/\s+/g, ' ').trim();
+      const avgFontSize = totalChars > 0 ? fontSizeSum / totalChars : 12;
+      const isMono = totalChars > 0 && monoChars / totalChars > 0.65;
+      const minX = line.items[0].transform[4];
+      const maxX = prevEnd || minX;
+
+      return {
+        y: line.y,
+        minX,
+        maxX,
+        fontSize: avgFontSize,
+        isMono,
+        text: cleanText
+      };
+    })
+    .filter((l) => l.text.length > 0);
 
   if (!textLines.length) return [];
 
-  // Estimate typical line spacing
+  // Estimate median body font size, line spacing, and max line width
+  const fontSizes = textLines.map((l) => l.fontSize).sort((a, b) => a - b);
+  const medianFont = fontSizes[Math.floor(fontSizes.length / 2)] || 12;
+
   const gaps = [];
   for (let i = 1; i < textLines.length; i++) {
     const gap = textLines[i - 1].y - textLines[i].y;
@@ -402,34 +450,98 @@ async function extractParagraphsFromPage(pageNum) {
   gaps.sort((a, b) => a - b);
   const medianGap = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 16;
 
-  // Group lines into paragraphs
-  const paragraphs = [];
-  let currentPara = textLines[0].text;
+  const maxLineRight = Math.max(...textLines.map((l) => l.maxX));
+
+  function classifyLine(line) {
+    if (line.fontSize >= medianFont * 1.32 && line.text.length < 140) return 'heading';
+    if (line.fontSize >= medianFont * 1.15 && line.text.length < 100 && !/[.]$/.test(line.text)) {
+      return 'subheading';
+    }
+    if (line.isMono || /^(root@|kali@|\$\s|#\s|sudo\s|apt\s|git\s|cd\s)/.test(line.text)) {
+      return 'code';
+    }
+    if (/^([•●◦▪▫▸\-*]|\d+[.)])\s+/.test(line.text)) {
+      return 'list';
+    }
+    return 'paragraph';
+  }
+
+  const blocks = [];
+  let current = {
+    type: classifyLine(textLines[0]),
+    text: textLines[0].text
+  };
 
   for (let i = 1; i < textLines.length; i++) {
     const prev = textLines[i - 1];
     const curr = textLines[i];
+    const currType = classifyLine(curr);
     const gap = prev.y - curr.y;
 
-    const isBigGap = gap > medianGap * 1.42;
-    const prevEndsSentence = /[.!?]["'»)\]]?$/.test(prev.text);
-    const isShortPrev = prev.text.length < 48 && prevEndsSentence;
+    const isBigGap = gap > medianGap * 1.32;
+    const typeChanged = currType !== current.type;
+    const isNewList = currType === 'list';
+    const isHeading = currType === 'heading' || currType === 'subheading';
+    const prevShortEnd =
+      prev.maxX < maxLineRight * 0.78 && /[.!?:»"')\]…]$/.test(prev.text);
 
-    if (isBigGap || isShortPrev) {
-      paragraphs.push(currentPara.trim());
-      currentPara = curr.text;
-    } else if (currentPara.endsWith('-') && !currentPara.endsWith(' -')) {
-      // Join hyphenated word across line break
-      currentPara = currentPara.slice(0, -1) + curr.text;
+    if (current.type === 'code' && currType === 'code' && !isBigGap) {
+      current.text += '\n' + curr.text;
+    } else if (typeChanged || isBigGap || isNewList || isHeading || prevShortEnd) {
+      blocks.push(current);
+      current = { type: currType, text: curr.text };
+    } else if (current.text.endsWith('-') && !current.text.endsWith(' -')) {
+      current.text = current.text.slice(0, -1) + curr.text;
     } else {
-      currentPara += ' ' + curr.text;
+      current.text += ' ' + curr.text;
     }
   }
-  if (currentPara.trim()) {
-    paragraphs.push(currentPara.trim());
+  if (current.text.trim()) {
+    blocks.push(current);
   }
 
-  return paragraphs;
+  return blocks;
+}
+
+function renderBlocksToContainer(blocks, container) {
+  container.innerHTML = '';
+  let currentUl = null;
+
+  for (const b of blocks) {
+    if (b.type === 'list') {
+      if (!currentUl) {
+        currentUl = document.createElement('ul');
+        container.appendChild(currentUl);
+      }
+      const li = document.createElement('li');
+      li.textContent = b.text.replace(/^[•●◦▪▫▸\-*]\s+/, '');
+      currentUl.appendChild(li);
+      continue;
+    }
+
+    currentUl = null;
+
+    if (b.type === 'heading') {
+      const h3 = document.createElement('h3');
+      h3.textContent = b.text;
+      container.appendChild(h3);
+    } else if (b.type === 'subheading') {
+      const h4 = document.createElement('h4');
+      h4.textContent = b.text;
+      container.appendChild(h4);
+    } else if (b.type === 'code') {
+      const pre = document.createElement('pre');
+      pre.className = 'code-block';
+      const code = document.createElement('code');
+      code.textContent = b.text;
+      pre.appendChild(code);
+      container.appendChild(pre);
+    } else {
+      const p = document.createElement('p');
+      p.textContent = b.text;
+      container.appendChild(p);
+    }
+  }
 }
 
 // --- Translation Queue ---
@@ -479,22 +591,19 @@ async function translatePage(pageNum) {
   `;
 
   try {
-    const paragraphs = await extractParagraphsFromPage(pageNum);
-    if (!paragraphs.length) {
+    const blocks = await extractStructuredBlocksFromPage(pageNum);
+    if (!blocks.length) {
       contentEl.innerHTML = `<p class="empty-page-note">Aucun texte détecté sur cette page (page blanche ou image).</p>`;
       statusEl.textContent = 'Vide';
+      state.translatedBlocks = [];
       state.translated = true;
       state.translating = false;
       return;
     }
 
-    const translated = await translateParagraphs(paragraphs, settings);
-    contentEl.innerHTML = '';
-    for (const para of translated) {
-      const p = document.createElement('p');
-      p.textContent = para;
-      contentEl.appendChild(p);
-    }
+    const translated = await translateBlocks(blocks, settings);
+    state.translatedBlocks = translated;
+    renderBlocksToContainer(translated, contentEl);
 
     statusEl.textContent = 'Traduit';
     state.translated = true;
@@ -502,7 +611,7 @@ async function translatePage(pageNum) {
     console.error(`Translation error page ${pageNum}:`, err);
     statusEl.textContent = 'Erreur';
     contentEl.innerHTML = `
-      <p class="empty-page-note">Erreur de traduction : ${err.message}</p>
+      <p class="empty-page-note">Erreur de traduction : ${escapeHtml(err.message || 'Erreur inconnue')}</p>
       <button class="retry-btn">Réessayer</button>
     `;
     contentEl.querySelector('.retry-btn')?.addEventListener('click', () => {
@@ -615,6 +724,7 @@ btnSaveSettings.addEventListener('click', async () => {
     clearTranslationCache();
     for (const [pageNum, state] of pageStates.entries()) {
       state.translated = false;
+      state.translatedBlocks = null;
       if (state.visible && settings.autoTranslate) {
         enqueueTranslation(pageNum, true);
       }
@@ -623,4 +733,157 @@ btnSaveSettings.addEventListener('click', async () => {
   showToast('Paramètres enregistrés');
 });
 
+// --- Download / Export Book ---
+function countTranslatedPages() {
+  let count = 0;
+  for (const state of pageStates.values()) {
+    if (state.translated && state.translatedBlocks?.length) count++;
+  }
+  return count;
+}
+
+function escapeHtml(str) {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildStandaloneHtmlBook(scope) {
+  const dir = settings.targetLang === 'ar' ? 'rtl' : 'ltr';
+  const sections = [];
+
+  for (let i = 1; i <= pdfDoc.numPages; i++) {
+    const state = pageStates.get(i);
+    if (!state?.translatedBlocks?.length) {
+      if (scope === 'translated') continue;
+      continue;
+    }
+    let bodyHtml = '';
+    let inList = false;
+    for (const b of state.translatedBlocks) {
+      if (b.type === 'list') {
+        if (!inList) {
+          bodyHtml += '<ul>\n';
+          inList = true;
+        }
+        bodyHtml += `<li>${escapeHtml(b.text.replace(/^[•●◦▪▫▸\-*]\s+/, ''))}</li>\n`;
+        continue;
+      }
+      if (inList) {
+        bodyHtml += '</ul>\n';
+        inList = false;
+      }
+      if (b.type === 'heading') {
+        bodyHtml += `<h3>${escapeHtml(b.text)}</h3>\n`;
+      } else if (b.type === 'subheading') {
+        bodyHtml += `<h4>${escapeHtml(b.text)}</h4>\n`;
+      } else if (b.type === 'code') {
+        bodyHtml += `<pre><code>${escapeHtml(b.text)}</code></pre>\n`;
+      } else {
+        bodyHtml += `<p>${escapeHtml(b.text)}</p>\n`;
+      }
+    }
+    if (inList) bodyHtml += '</ul>\n';
+
+    sections.push(`<section class="page">
+  <div class="page-label">Page ${i}</div>
+  ${bodyHtml}
+</section>`);
+  }
+
+  return `<!DOCTYPE html>
+<html lang="${escapeHtml(settings.targetLang)}" dir="${dir}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapeHtml(currentBookTitle)} (${escapeHtml(settings.targetLang.toUpperCase())})</title>
+  <style>
+    body { font-family: Georgia, "Times New Roman", serif; max-width: 780px; margin: 0 auto; padding: 28px 18px; line-height: 1.72; color: #1e293b; background: #fbfaf7; }
+    h1 { font-family: system-ui, sans-serif; font-size: 1.8em; border-bottom: 2px solid #cbd5e1; padding-bottom: 10px; margin-bottom: 28px; }
+    h3, h4 { font-family: system-ui, sans-serif; margin-top: 1.2em; color: #0f172a; }
+    .page { margin-bottom: 36px; padding-bottom: 20px; border-bottom: 1px dashed #e2e8f0; }
+    .page-label { font-family: system-ui, sans-serif; font-size: 12px; color: #64748b; margin-bottom: 10px; }
+    p { text-align: justify; margin: 0 0 1em; }
+    ul { margin: 0.5em 0 1em 1.5em; }
+    li { margin-bottom: 0.4em; }
+    pre { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; overflow-x: auto; font-size: 0.88em; direction: ltr; text-align: left; }
+    @media print { .page { page-break-after: always; border-bottom: none; } }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(currentBookTitle)}</h1>
+  ${sections.join('\n')}
+</body>
+</html>`;
+}
+
+function closeDownloadModal() {
+  cancelExportRequested = true;
+  downloadModal.classList.add('hidden');
+  dlProgressWrap.classList.add('hidden');
+  btnStartDownload.disabled = false;
+}
+
+btnDownload.addEventListener('click', () => {
+  if (!pdfDoc) return;
+  const translatedCount = countTranslatedPages();
+  downloadSummary.textContent = `${translatedCount} sur ${pdfDoc.numPages} pages sont déjà traduites.`;
+  dlProgressWrap.classList.add('hidden');
+  btnStartDownload.disabled = false;
+  cancelExportRequested = false;
+  downloadModal.classList.remove('hidden');
+});
+
+btnCloseDownload.addEventListener('click', closeDownloadModal);
+btnCancelDownload.addEventListener('click', closeDownloadModal);
+downloadModal.querySelector('.modal-backdrop').addEventListener('click', closeDownloadModal);
+
+btnStartDownload.addEventListener('click', async () => {
+  if (!pdfDoc) return;
+  const scope = dlScope.value;
+  const format = dlFormat.value;
+  cancelExportRequested = false;
+
+  if (scope === 'all') {
+    btnStartDownload.disabled = true;
+    dlProgressWrap.classList.remove('hidden');
+    for (let i = 1; i <= pdfDoc.numPages; i++) {
+      if (cancelExportRequested) return;
+      const state = pageStates.get(i);
+      if (state && !state.translated) {
+        await translatePage(i);
+      }
+      const pct = Math.round((i / pdfDoc.numPages) * 100);
+      dlProgressFill.style.width = `${pct}%`;
+      dlProgressText.textContent = `${i} / ${pdfDoc.numPages} pages`;
+    }
+  } else if (countTranslatedPages() === 0) {
+    showToast('Aucune page traduite pour le moment. Faites défiler ou choisissez "Tout le livre".', 3500);
+    return;
+  }
+
+  if (cancelExportRequested) return;
+
+  if (format === 'pdf') {
+    downloadModal.classList.add('hidden');
+    showToast('Astuce : choisissez "Enregistrer au format PDF" dans la fenêtre d’impression.', 4000);
+    setTimeout(() => window.print(), 250);
+  } else {
+    const htmlContent = buildStandaloneHtmlBook(scope);
+    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${currentBookTitle}_${settings.targetLang}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+    downloadModal.classList.add('hidden');
+    showToast('Livre traduit téléchargé !');
+  }
+  btnStartDownload.disabled = false;
+});
+
 init();
+

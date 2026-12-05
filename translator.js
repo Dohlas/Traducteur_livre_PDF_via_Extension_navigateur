@@ -1,4 +1,4 @@
-// Translation engine with batching, caching, rate-limit protection, and multiple providers
+// Translation engine with batching, caching, rate-limit protection, and structure preservation
 
 const memoryCache = new Map();
 let chromeTranslatorInstance = null;
@@ -16,16 +16,14 @@ function hashText(str) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/**
- * Group an array of paragraphs into batches under maxLen characters
- * so an entire page is translated in 1-2 requests instead of 20+.
- */
-function batchParagraphs(paragraphs, maxLen = 1800) {
+function batchParagraphs(paragraphs, maxLen = 1600) {
   const batches = [];
   let current = [];
   let currentLen = 0;
 
-  for (const p of paragraphs) {
+  for (const raw of paragraphs) {
+    const p = raw.replace(/\s*\n+\s*/g, ' ').trim();
+    if (!p) continue;
     if (p.length > maxLen) {
       if (current.length) {
         batches.push(current);
@@ -35,7 +33,7 @@ function batchParagraphs(paragraphs, maxLen = 1800) {
       batches.push([p]);
       continue;
     }
-    const addedLen = p.length + (current.length ? 2 : 0);
+    const addedLen = p.length + (current.length ? 1 : 0);
     if (currentLen + addedLen > maxLen && current.length) {
       batches.push(current);
       current = [p];
@@ -91,7 +89,6 @@ async function translateWithChromeBuiltIn(text, sourceLang, targetLang) {
     }
     return await chromeTranslatorInstance.translate(text);
   } catch (err) {
-    // Prevent repeated "translation service count exceeded the limitation" errors
     chromeTranslatorDisabled = true;
     chromeTranslatorInstance = null;
     console.warn('Chrome local translator disabled:', err?.message || err);
@@ -112,12 +109,12 @@ async function fetchGoogleGtx(text, sourceLang, targetLang, attempt = 0) {
 }
 
 async function translateBatchWithGoogleGtx(paragraphs, sourceLang, targetLang) {
-  const batches = batchParagraphs(paragraphs, 1800);
+  const batches = batchParagraphs(paragraphs, 1600);
   const allTranslated = [];
 
   for (let b = 0; b < batches.length; b++) {
     const batch = batches[b];
-    if (batch.length === 1 && batch[0].length > 1800) {
+    if (batch.length === 1 && batch[0].length > 1600) {
       const chunks = chunkText(batch[0], 1500);
       const parts = [];
       for (const c of chunks) {
@@ -125,14 +122,15 @@ async function translateBatchWithGoogleGtx(paragraphs, sourceLang, targetLang) {
       }
       allTranslated.push(parts.join(' '));
     } else {
-      const joined = batch.join('\n\n');
+      // Join single-line paragraphs with '\n' so gtx preserves 1 line per paragraph
+      const joined = batch.join('\n');
       const translated = await fetchGoogleGtx(joined, sourceLang, targetLang);
-      const split = translated.split(/\n\s*\n/);
+      const split = translated.split(/\n+/).map((s) => s.trim()).filter(Boolean);
       if (split.length === batch.length) {
-        allTranslated.push(...split.map((s) => s.trim()));
+        allTranslated.push(...split);
       } else {
-        // Keep clean paragraph alignment even if newlines shifted
-        allTranslated.push(translated.trim());
+        // Fallback: keep all split lines rather than collapsing into 1 giant block
+        allTranslated.push(...split);
       }
     }
     if (b < batches.length - 1) await sleep(200);
@@ -160,7 +158,7 @@ async function translateWithMyMemory(text, sourceLang, targetLang) {
 async function translateWithGemini(paragraphs, sourceLang, targetLang, apiKey) {
   if (!apiKey) throw new Error('Clé API Gemini manquante');
   const numbered = paragraphs.map((p, i) => `[P${i + 1}] ${p}`).join('\n\n');
-  const prompt = `Traduis les paragraphes suivants de ${sourceLang} vers ${targetLang} (français naturel, fluide et littéraire adapté à un livre).
+  const prompt = `Traduis les paragraphes suivants de ${sourceLang} vers ${targetLang} (style naturel, fluide et fidèle à un livre).
 Conserve EXACTEMENT les marqueurs [P1], [P2], etc. au début de chaque paragraphe traduit, sans ajouter de commentaire ni d'introduction.
 
 ${numbered}`;
@@ -197,21 +195,19 @@ ${numbered}`;
   }
 
   if (!matchedAny) {
-    const parts = output.split(/\n\s*\n/);
-    return paragraphs.map((_, i) => (parts[i] || output).trim());
+    const parts = output.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+    return parts.length ? parts : [output.trim()];
   }
 
   return parsed.map((p, i) => p || paragraphs[i]);
 }
 
 /**
- * Translate an array of paragraphs for a page, using cache, batching, and selected engine.
- * @param {string[]} paragraphs
- * @param {object} settings
- * @returns {Promise<string[]>}
+ * Translate structured blocks ({ type, text }) while keeping code blocks untouched
+ * and preserving headings, lists, and paragraph boundaries.
  */
-export async function translateParagraphs(paragraphs, settings) {
-  if (!paragraphs.length) return [];
+export async function translateBlocks(blocks, settings) {
+  if (!blocks.length) return [];
   const {
     engine = 'auto',
     sourceLang = 'en',
@@ -219,40 +215,74 @@ export async function translateParagraphs(paragraphs, settings) {
     geminiApiKey = ''
   } = settings;
 
-  const cacheKey = `${engine}:${sourceLang}:${targetLang}:${hashText(paragraphs.join('\n---\n'))}`;
-  if (memoryCache.has(cacheKey)) {
-    return memoryCache.get(cacheKey);
+  const translatableIndices = [];
+  const textsToTranslate = [];
+
+  blocks.forEach((b, idx) => {
+    if (b.type !== 'code' && b.text.trim().length > 0) {
+      translatableIndices.push(idx);
+      textsToTranslate.push(b.text);
+    }
+  });
+
+  if (!textsToTranslate.length) {
+    return blocks.map((b) => ({ ...b }));
   }
 
-  let translatedList;
+  const cacheKey = `${engine}:${sourceLang}:${targetLang}:${hashText(textsToTranslate.join('\n---\n'))}`;
+  let translatedTexts;
 
-  if (engine === 'gemini' && geminiApiKey) {
-    translatedList = await translateWithGemini(paragraphs, sourceLang, targetLang, geminiApiKey);
-  } else if (engine === 'local') {
-    chromeTranslatorDisabled = false;
-    const joined = paragraphs.join('\n\n');
-    const tr = await translateWithChromeBuiltIn(joined, sourceLang, targetLang);
-    if (!tr) {
-      throw new Error('Traduction locale Chrome indisponible ou limite atteinte.');
-    }
-    const split = tr.split(/\n\s*\n/);
-    translatedList = split.length === paragraphs.length ? split : [tr];
+  if (memoryCache.has(cacheKey)) {
+    translatedTexts = memoryCache.get(cacheKey);
   } else {
-    // Auto mode: batched Google GTX (1-2 requests per page) -> MyMemory fallback
-    try {
-      translatedList = await translateBatchWithGoogleGtx(paragraphs, sourceLang, targetLang);
-    } catch {
-      translatedList = [];
-      for (const p of paragraphs) {
-        const tr = await translateWithMyMemory(p, sourceLang, targetLang);
-        translatedList.push(tr);
-        await sleep(250);
+    if (engine === 'gemini' && geminiApiKey) {
+      translatedTexts = await translateWithGemini(textsToTranslate, sourceLang, targetLang, geminiApiKey);
+    } else if (engine === 'local') {
+      chromeTranslatorDisabled = false;
+      const joined = textsToTranslate.map((t) => t.replace(/\s*\n+\s*/g, ' ').trim()).join('\n');
+      const tr = await translateWithChromeBuiltIn(joined, sourceLang, targetLang);
+      if (!tr) {
+        throw new Error('Traduction locale Chrome indisponible ou limite atteinte.');
+      }
+      translatedTexts = tr.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+    } else {
+      try {
+        translatedTexts = await translateBatchWithGoogleGtx(textsToTranslate, sourceLang, targetLang);
+      } catch {
+        translatedTexts = [];
+        for (const p of textsToTranslate) {
+          const tr = await translateWithMyMemory(p, sourceLang, targetLang);
+          translatedTexts.push(tr);
+          await sleep(250);
+        }
       }
     }
+    memoryCache.set(cacheKey, translatedTexts);
   }
 
-  memoryCache.set(cacheKey, translatedList);
-  return translatedList;
+  // Reconstruct structured blocks
+  if (translatedTexts.length === translatableIndices.length) {
+    const result = blocks.map((b) => ({ ...b }));
+    translatableIndices.forEach((blockIdx, i) => {
+      result[blockIdx] = { ...result[blockIdx], text: translatedTexts[i] };
+    });
+    return result;
+  }
+
+  // If line count shifted slightly, preserve code blocks and render translated lines cleanly
+  const out = [];
+  let tIdx = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    if (blocks[i].type === 'code') {
+      out.push({ ...blocks[i] });
+    } else if (tIdx < translatedTexts.length) {
+      out.push({ ...blocks[i], text: translatedTexts[tIdx++] });
+    }
+  }
+  while (tIdx < translatedTexts.length) {
+    out.push({ type: 'paragraph', text: translatedTexts[tIdx++] });
+  }
+  return out;
 }
 
 export function clearTranslationCache() {

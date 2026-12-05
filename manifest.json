@@ -2,17 +2,19 @@
   "manifest_version": 3,
   "name": "LectorFR — Traducteur PDF au défilement",
   "version": "1.0.0",
-  "description": "Lisez vos livres PDF en anglais dans Chrome avec traduction automatique en français au fil du défilement.",
+  "description": "Lisez vos livres PDF en langue étrangère avec traduction automatique au fil du défilement et export hors-ligne.",
   "permissions": [
     "storage",
-    "tabs",
     "activeTab"
   ],
   "host_permissions": [
     "https://translate.googleapis.com/*",
     "https://api.mymemory.translated.net/*",
-    "https://generativelanguage.googleapis.com/*",
-    "<all_urls>"
+    "https://generativelanguage.googleapis.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
   ],
   "action": {
     "default_popup": "popup.html",

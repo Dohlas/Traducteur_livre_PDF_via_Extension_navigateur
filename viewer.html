@@ -44,6 +44,7 @@
         <option value="sepia">📜 Sépia</option>
         <option value="dark">🌙 Sombre</option>
       </select>
+      <button id="btn-download" class="tool-btn" title="Télécharger le livre traduit" disabled>📥 Télécharger</button>
       <button id="btn-settings" class="tool-btn icon-only" title="Paramètres de traduction">⚙️</button>
     </div>
   </header>
@@ -67,6 +68,46 @@
   </main>
 
   <div id="status-toast" class="status-toast hidden"></div>
+
+  <!-- Download Modal -->
+  <div id="download-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Télécharger le livre traduit</h2>
+        <button id="btn-close-download" class="close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="download-summary" class="info-text"></p>
+
+        <label class="field">
+          <span>Contenu à exporter</span>
+          <select id="dl-scope">
+            <option value="translated">Pages déjà traduites uniquement</option>
+            <option value="all">Tout le livre (traduit automatiquement les pages restantes)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Format du fichier</span>
+          <select id="dl-format">
+            <option value="html">Livre HTML (.html — idéal PC & téléphone)</option>
+            <option value="pdf">PDF (via l'impression Chrome → Enregistrer en PDF)</option>
+          </select>
+        </label>
+
+        <div id="dl-progress-wrap" class="progress-wrap hidden">
+          <div class="progress-bar"><div id="dl-progress-fill" class="progress-fill"></div></div>
+          <span id="dl-progress-text" class="progress-text">0 / 0 pages</span>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-cancel-download" class="tool-btn">Annuler</button>
+          <button id="btn-start-download" class="primary-btn">Télécharger</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Settings Modal -->
   <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true">
