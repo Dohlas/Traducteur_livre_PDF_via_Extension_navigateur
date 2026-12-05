@@ -26,3 +26,4 @@ Chrome sur mobile ne supporte pas les extensions. Deux options simples :
 
 1. **Via navigateur mobile compatible (Android)** : installez **Kiwi Browser**, compressez ce dossier en `.zip`, puis importez le `.zip` dans *Extensions*.
 2. **En tant que site web mobile (Android & iPhone)** : le lecteur (`viewer.html`) fonctionne aussi sans extension ! Il suffit de publier ce dossier sur **GitHub Pages** (gratuit) et d'ouvrir `https://<votre-nom>.github.io/<votre-depot>/viewer.html` sur votre téléphone. Sur petit écran, l'interface s'adapte automatiquement en mode liseuse plein écran.
+# Traducteur_livre_PDF_via_Extension_navigateur
