@@ -125,9 +125,10 @@ function applySettingsToUI() {
   document.documentElement.style.setProperty('--font-size', `${settings.fontSize}px`);
 
   btnAutoTranslate.classList.toggle('active', settings.autoTranslate);
-  btnAutoTranslate.textContent = settings.autoTranslate
-    ? '⚡ Auto-traduction : ON'
-    : '⚡ Auto-traduction : OFF';
+  const autoLabel = btnAutoTranslate.querySelector('.btn-label');
+  if (autoLabel) {
+    autoLabel.textContent = settings.autoTranslate ? 'Auto : ON' : 'Auto : OFF';
+  }
 
   setSourceLang.value = settings.sourceLang;
   setTargetLang.value = settings.targetLang;

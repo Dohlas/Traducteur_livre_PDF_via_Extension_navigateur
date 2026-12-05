@@ -9,12 +9,17 @@
 <body class="theme-light mode-split">
   <header class="toolbar">
     <div class="toolbar-left">
-      <img src="icons/icon48.png" alt="LectorFR" class="toolbar-logo">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="LectorFR" class="toolbar-logo">
+        <span class="brand-name">LectorFR</span>
+      </div>
+      <span class="divider"></span>
       <button id="btn-pick-file" class="tool-btn" title="Ouvrir un fichier PDF">
-        📂 Ouvrir PDF
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+        <span>Ouvrir</span>
       </button>
       <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
-      <span id="book-title" class="book-title">Aucun livre ouvert</span>
+      <span id="book-title" class="book-title">Aucun document</span>
     </div>
 
     <div class="toolbar-center">
@@ -26,41 +31,49 @@
 
       <div class="segmented-control" role="group" aria-label="Mode d'affichage">
         <button class="seg-btn active" data-mode="split" title="PDF et traduction côte à côte">Bilingue</button>
-        <button class="seg-btn" data-mode="translation" title="Lecture en français uniquement">Français</button>
-        <button class="seg-btn" data-mode="pdf" title="PDF original uniquement">PDF</button>
+        <button class="seg-btn" data-mode="translation" title="Lecture traduite uniquement">Traduction</button>
+        <button class="seg-btn" data-mode="pdf" title="Document original uniquement">Original</button>
       </div>
     </div>
 
     <div class="toolbar-right">
-      <button id="btn-auto-translate" class="tool-btn active" title="Traduire automatiquement au défilement">
-        ⚡ Auto-traduction : ON
+      <button id="btn-auto-translate" class="tool-btn active" title="Traduction automatique au défilement">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+        <span class="btn-label">Auto : ON</span>
       </button>
       <div class="font-controls">
-        <button id="btn-font-dec" class="tool-btn icon-only" title="Réduire la police">A-</button>
-        <button id="btn-font-inc" class="tool-btn icon-only" title="Agrandir la police">A+</button>
+        <button id="btn-font-dec" class="tool-btn icon-only" title="Réduire la taille du texte">A-</button>
+        <button id="btn-font-inc" class="tool-btn icon-only" title="Agrandir la taille du texte">A+</button>
       </div>
       <select id="theme-select" class="tool-select" title="Thème de lecture">
-        <option value="light">☀️ Clair</option>
-        <option value="sepia">📜 Sépia</option>
-        <option value="dark">🌙 Sombre</option>
+        <option value="light">Clair</option>
+        <option value="sepia">Sépia</option>
+        <option value="dark">Sombre</option>
       </select>
-      <button id="btn-download" class="tool-btn" title="Télécharger le livre traduit" disabled>📥 Télécharger</button>
-      <button id="btn-settings" class="tool-btn icon-only" title="Paramètres de traduction">⚙️</button>
+      <button id="btn-download" class="tool-btn" title="Exporter le livre traduit" disabled>
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Exporter</span>
+      </button>
+      <button id="btn-settings" class="tool-btn icon-only" title="Paramètres">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+      </button>
     </div>
   </header>
 
   <main id="main-container">
     <div id="dropzone" class="dropzone">
       <div class="dropzone-card">
-        <img src="icons/icon128.png" alt="LectorFR" class="dropzone-icon">
-        <h1>LectorFR — Lecteur PDF Bilingue</h1>
+        <div class="dropzone-badge">
+          <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+        </div>
+        <h1>LectorFR</h1>
         <p>
-          Lisez vos livres en anglais en toute fluidité. Les pages sont traduites automatiquement en français au fur et à mesure que vous défilez.
+          Ouvrez un livre ou un document PDF pour le lire avec sa traduction synchronisée page par page.
         </p>
         <button id="btn-dropzone-pick" class="primary-btn">
-          Choisir un fichier PDF sur mon ordinateur
+          Sélectionner un fichier PDF
         </button>
-        <p class="dropzone-hint">ou glissez-déposez votre fichier PDF ici</p>
+        <p class="dropzone-hint">ou déposez votre fichier directement dans cette zone</p>
       </div>
     </div>
 
@@ -74,8 +87,10 @@
     <div class="modal-backdrop"></div>
     <div class="modal-card">
       <div class="modal-header">
-        <h2>Télécharger le livre traduit</h2>
-        <button id="btn-close-download" class="close-btn">✕</button>
+        <h2>Exporter le livre traduit</h2>
+        <button id="btn-close-download" class="close-btn" aria-label="Fermer">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <p id="download-summary" class="info-text"></p>
@@ -91,8 +106,8 @@
         <label class="field">
           <span>Format du fichier</span>
           <select id="dl-format">
-            <option value="html">Livre HTML (.html — idéal PC & téléphone)</option>
-            <option value="pdf">PDF (via l'impression Chrome → Enregistrer en PDF)</option>
+            <option value="html">Document HTML (.html — lisible hors-ligne)</option>
+            <option value="pdf">PDF (via l'impression du navigateur)</option>
           </select>
         </label>
 
@@ -103,7 +118,7 @@
 
         <div class="modal-actions">
           <button id="btn-cancel-download" class="tool-btn">Annuler</button>
-          <button id="btn-start-download" class="primary-btn">Télécharger</button>
+          <button id="btn-start-download" class="primary-btn">Exporter</button>
         </div>
       </div>
     </div>
@@ -114,12 +129,14 @@
     <div class="modal-backdrop"></div>
     <div class="modal-card">
       <div class="modal-header">
-        <h2>Paramètres de traduction</h2>
-        <button id="btn-close-settings" class="close-btn">✕</button>
+        <h2>Paramètres</h2>
+        <button id="btn-close-settings" class="close-btn" aria-label="Fermer">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
       <div class="modal-body">
         <label class="field">
-          <span>Langue du livre (source)</span>
+          <span>Langue source</span>
           <select id="set-source-lang">
             <option value="en">Anglais (en)</option>
             <option value="fr">Français (fr)</option>
@@ -137,7 +154,7 @@
         </label>
 
         <label class="field">
-          <span>Langue de traduction (cible)</span>
+          <span>Langue cible</span>
           <select id="set-target-lang">
             <option value="fr">Français (fr)</option>
             <option value="en">Anglais (en)</option>
@@ -157,9 +174,9 @@
         <label class="field">
           <span>Moteur de traduction</span>
           <select id="set-engine">
-            <option value="auto">Auto — Cloud gratuit (léger pour le PC)</option>
-            <option value="gemini">Gemini API — Cloud (qualité littéraire, clé requise)</option>
-            <option value="local">Chrome IA locale — Hors ligne (utilise votre PC)</option>
+            <option value="auto">Auto — Cloud gratuit</option>
+            <option value="gemini">Gemini API — Qualité littéraire (clé requise)</option>
+            <option value="local">Chrome IA locale — Hors ligne</option>
           </select>
         </label>
 
