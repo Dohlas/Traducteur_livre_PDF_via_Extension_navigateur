@@ -158,8 +158,8 @@ async function translateWithMyMemory(text, sourceLang, targetLang) {
 async function translateWithGemini(paragraphs, sourceLang, targetLang, apiKey) {
   if (!apiKey) throw new Error('Clé API Gemini manquante');
   const numbered = paragraphs.map((p, i) => `[P${i + 1}] ${p}`).join('\n\n');
-  const prompt = `Traduis les paragraphes suivants de ${sourceLang} vers ${targetLang} (style naturel, fluide et fidèle à un livre).
-Conserve EXACTEMENT les marqueurs [P1], [P2], etc. au début de chaque paragraphe traduit, sans ajouter de commentaire ni d'introduction.
+  const prompt = `Traduis les passages suivants de ${sourceLang} vers ${targetLang} (style naturel, fluide et fidèle à un livre).
+Conserve EXACTEMENT les marqueurs [P1], [P2], etc. au début de chaque passage traduit, ainsi que les balises <b>...</b> et <i>...</i> si elles sont présentes, sans ajouter de commentaire ni d'introduction.
 
 ${numbered}`;
 
@@ -203,8 +203,8 @@ ${numbered}`;
 }
 
 /**
- * Translate structured blocks ({ type, text }) while keeping code blocks untouched
- * and preserving headings, lists, and paragraph boundaries.
+ * Translate structured blocks ({ type, text } or { type: 'table', rows })
+ * while keeping code blocks untouched and preserving headings, lists, tables, and bold/italic tags.
  */
 export async function translateBlocks(blocks, settings) {
   if (!blocks.length) return [];
@@ -215,18 +215,28 @@ export async function translateBlocks(blocks, settings) {
     geminiApiKey = ''
   } = settings;
 
-  const translatableIndices = [];
+  // Collect translatable slots: either { kind: 'block', blockIdx } or { kind: 'cell', blockIdx, r, c }
+  const slots = [];
   const textsToTranslate = [];
 
-  blocks.forEach((b, idx) => {
-    if (b.type !== 'code' && b.text.trim().length > 0) {
-      translatableIndices.push(idx);
+  blocks.forEach((b, blockIdx) => {
+    if (b.type === 'table' && Array.isArray(b.rows)) {
+      b.rows.forEach((row, r) => {
+        row.forEach((cell, c) => {
+          if (cell && cell.trim().length > 0) {
+            slots.push({ kind: 'cell', blockIdx, r, c });
+            textsToTranslate.push(cell);
+          }
+        });
+      });
+    } else if (b.type !== 'code' && b.text && b.text.trim().length > 0) {
+      slots.push({ kind: 'block', blockIdx });
       textsToTranslate.push(b.text);
     }
   });
 
   if (!textsToTranslate.length) {
-    return blocks.map((b) => ({ ...b }));
+    return blocks.map((b) => (b.type === 'table' ? { ...b, rows: b.rows.map((r) => [...r]) } : { ...b }));
   }
 
   const cacheKey = `${engine}:${sourceLang}:${targetLang}:${hashText(textsToTranslate.join('\n---\n'))}`;
@@ -261,22 +271,39 @@ export async function translateBlocks(blocks, settings) {
   }
 
   // Reconstruct structured blocks
-  if (translatedTexts.length === translatableIndices.length) {
-    const result = blocks.map((b) => ({ ...b }));
-    translatableIndices.forEach((blockIdx, i) => {
-      result[blockIdx] = { ...result[blockIdx], text: translatedTexts[i] };
+  const result = blocks.map((b) =>
+    b.type === 'table' ? { ...b, rows: b.rows.map((r) => [...r]) } : { ...b }
+  );
+
+  if (translatedTexts.length === slots.length) {
+    slots.forEach((slot, i) => {
+      if (slot.kind === 'cell') {
+        result[slot.blockIdx].rows[slot.r][slot.c] = translatedTexts[i];
+      } else {
+        result[slot.blockIdx].text = translatedTexts[i];
+      }
     });
     return result;
   }
 
-  // If line count shifted slightly, preserve code blocks and render translated lines cleanly
+  // Fallback if line count shifted slightly
   const out = [];
   let tIdx = 0;
-  for (let i = 0; i < blocks.length; i++) {
-    if (blocks[i].type === 'code') {
-      out.push({ ...blocks[i] });
+  for (let i = 0; i < result.length; i++) {
+    const b = result[i];
+    if (b.type === 'code') {
+      out.push(b);
+    } else if (b.type === 'table') {
+      for (let r = 0; r < b.rows.length; r++) {
+        for (let c = 0; c < b.rows[r].length; c++) {
+          if (b.rows[r][c].trim() && tIdx < translatedTexts.length) {
+            b.rows[r][c] = translatedTexts[tIdx++];
+          }
+        }
+      }
+      out.push(b);
     } else if (tIdx < translatedTexts.length) {
-      out.push({ ...blocks[i], text: translatedTexts[tIdx++] });
+      out.push({ ...b, text: translatedTexts[tIdx++] });
     }
   }
   while (tIdx < translatedTexts.length) {

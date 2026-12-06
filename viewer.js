@@ -391,40 +391,108 @@ async function extractStructuredBlocksFromPage(pageNum) {
     lines.push({ y: currentY, items: currentLine });
   }
 
-  // Convert lines to structured line metadata
+  function getItemStyle(item) {
+    const fontFamily = (styles[item.fontName]?.fontFamily || item.fontName || '').toLowerCase();
+    const isMono = /mono|courier|consolas|menlo|code|fixed/.test(fontFamily);
+    const isBold = !isMono && /bold|heavy|black|semibold|demi/.test(fontFamily);
+    const isItalic = !isMono && /italic|oblique|slant/.test(fontFamily);
+    return { isMono, isBold, isItalic };
+  }
+
+  function buildStyledText(itemsList) {
+    let out = '';
+    let prevEnd = null;
+    let activeBold = false;
+    let activeItalic = false;
+
+    const closeTags = () => {
+      if (activeItalic) {
+        out += '</i>';
+        activeItalic = false;
+      }
+      if (activeBold) {
+        out += '</b>';
+        activeBold = false;
+      }
+    };
+
+    for (const item of itemsList) {
+      const x = item.transform[4];
+      const needsSpace =
+        prevEnd !== null &&
+        x - prevEnd > 2 &&
+        !out.endsWith(' ') &&
+        !item.str.startsWith(' ');
+
+      const { isBold, isItalic } = getItemStyle(item);
+      if (needsSpace) {
+        if (activeBold !== isBold || activeItalic !== isItalic) {
+          closeTags();
+        }
+        out += ' ';
+      } else if (activeBold !== isBold || activeItalic !== isItalic) {
+        closeTags();
+      }
+
+      if (isBold && !activeBold) {
+        out += '<b>';
+        activeBold = true;
+      }
+      if (isItalic && !activeItalic) {
+        out += '<i>';
+        activeItalic = true;
+      }
+
+      out += item.str;
+      prevEnd = x + (item.width || 0);
+    }
+    closeTags();
+    return out.replace(/\s+/g, ' ').trim();
+  }
+
+  // Convert lines to structured line metadata + potential table cells
   const textLines = lines
     .map((line) => {
       line.items.sort((a, b) => a.transform[4] - b.transform[4]);
-      let text = '';
-      let prevEnd = null;
       let fontSizeSum = 0;
       let monoChars = 0;
       let totalChars = 0;
 
       for (const item of line.items) {
-        const x = item.transform[4];
-        if (prevEnd !== null && x - prevEnd > 2 && !text.endsWith(' ') && !item.str.startsWith(' ')) {
-          text += ' ';
-        }
-        text += item.str;
-        prevEnd = x + (item.width || 0);
-
         const len = item.str.trim().length;
         const h = Math.abs(item.transform[3]) || Math.abs(item.transform[0]) || 12;
         fontSizeSum += h * len;
         totalChars += len;
-
-        const fontFamily = (styles[item.fontName]?.fontFamily || item.fontName || '').toLowerCase();
-        if (/mono|courier|consolas|menlo|code|fixed/.test(fontFamily)) {
-          monoChars += len;
-        }
+        if (getItemStyle(item).isMono) monoChars += len;
       }
 
-      const cleanText = text.replace(/\s+/g, ' ').trim();
       const avgFontSize = totalChars > 0 ? fontSizeSum / totalChars : 12;
       const isMono = totalChars > 0 && monoChars / totalChars > 0.65;
       const minX = line.items[0].transform[4];
-      const maxX = prevEnd || minX;
+      const lastItem = line.items[line.items.length - 1];
+      const maxX = lastItem.transform[4] + (lastItem.width || 0);
+
+      // Split into table cells if there are wide horizontal column gaps
+      const cellGapThreshold = Math.max(20, avgFontSize * 1.75);
+      const cellGroups = [];
+      let curGroup = [line.items[0]];
+      let prevItemEnd = line.items[0].transform[4] + (line.items[0].width || 0);
+
+      for (let k = 1; k < line.items.length; k++) {
+        const it = line.items[k];
+        if (it.transform[4] - prevItemEnd > cellGapThreshold) {
+          cellGroups.push(curGroup);
+          curGroup = [it];
+        } else {
+          curGroup.push(it);
+        }
+        prevItemEnd = it.transform[4] + (it.width || 0);
+      }
+      cellGroups.push(curGroup);
+
+      const cells = cellGroups.map((g) => buildStyledText(g)).filter(Boolean);
+      const styledText = buildStyledText(line.items);
+      const plainText = styledText.replace(/<\/?[bi]>/g, '').trim();
 
       return {
         y: line.y,
@@ -432,10 +500,12 @@ async function extractStructuredBlocksFromPage(pageNum) {
         maxX,
         fontSize: avgFontSize,
         isMono,
-        text: cleanText
+        cells,
+        styledText,
+        plainText
       };
     })
-    .filter((l) => l.text.length > 0);
+    .filter((l) => l.plainText.length > 0);
 
   if (!textLines.length) return [];
 
@@ -453,30 +523,40 @@ async function extractStructuredBlocksFromPage(pageNum) {
 
   const maxLineRight = Math.max(...textLines.map((l) => l.maxX));
 
-  function classifyLine(line) {
-    if (line.fontSize >= medianFont * 1.32 && line.text.length < 140) return 'heading';
-    if (line.fontSize >= medianFont * 1.15 && line.text.length < 100 && !/[.]$/.test(line.text)) {
+  function classifyLine(line, idx) {
+    // Table row if this line and an adjacent line both have >= 2 distinct columns
+    const prevCells = idx > 0 ? textLines[idx - 1].cells.length : 0;
+    const nextCells = idx < textLines.length - 1 ? textLines[idx + 1].cells.length : 0;
+    if (line.cells.length >= 2 && (prevCells >= 2 || nextCells >= 2)) {
+      return 'table';
+    }
+    if (line.fontSize >= medianFont * 1.32 && line.plainText.length < 140) return 'heading';
+    if (line.fontSize >= medianFont * 1.15 && line.plainText.length < 100 && !/[.]$/.test(line.plainText)) {
       return 'subheading';
     }
-    if (line.isMono || /^(root@|kali@|\$\s|#\s|sudo\s|apt\s|git\s|cd\s)/.test(line.text)) {
+    if (line.isMono || /^(root@|kali@|\$\s|#\s|sudo\s|apt\s|git\s|cd\s)/.test(line.plainText)) {
       return 'code';
     }
-    if (/^([•●◦▪▫▸\-*]|\d+[.)])\s+/.test(line.text)) {
+    if (/^([•●◦▪▫▸\-*]|\d+[.)])\s+/.test(line.plainText)) {
       return 'list';
     }
     return 'paragraph';
   }
 
   const blocks = [];
-  let current = {
-    type: classifyLine(textLines[0]),
-    text: textLines[0].text
-  };
+  const firstType = classifyLine(textLines[0], 0);
+  let current =
+    firstType === 'table'
+      ? { type: 'table', rows: [textLines[0].cells] }
+      : {
+          type: firstType,
+          text: firstType === 'code' ? textLines[0].plainText : textLines[0].styledText
+        };
 
   for (let i = 1; i < textLines.length; i++) {
     const prev = textLines[i - 1];
     const curr = textLines[i];
-    const currType = classifyLine(curr);
+    const currType = classifyLine(curr, i);
     const gap = prev.y - curr.y;
 
     const isBigGap = gap > medianGap * 1.32;
@@ -484,24 +564,64 @@ async function extractStructuredBlocksFromPage(pageNum) {
     const isNewList = currType === 'list';
     const isHeading = currType === 'heading' || currType === 'subheading';
     const prevShortEnd =
-      prev.maxX < maxLineRight * 0.78 && /[.!?:»"')\]…]$/.test(prev.text);
+      prev.maxX < maxLineRight * 0.78 && /[.!?:»"')\]…]$/.test(prev.plainText);
+
+    if (current.type === 'table' && currType === 'table' && gap < medianGap * 2.4) {
+      current.rows.push(curr.cells);
+      continue;
+    }
 
     if (current.type === 'code' && currType === 'code' && !isBigGap) {
-      current.text += '\n' + curr.text;
+      current.text += '\n' + curr.plainText;
     } else if (typeChanged || isBigGap || isNewList || isHeading || prevShortEnd) {
       blocks.push(current);
-      current = { type: currType, text: curr.text };
+      current =
+        currType === 'table'
+          ? { type: 'table', rows: [curr.cells] }
+          : {
+              type: currType,
+              text: currType === 'code' ? curr.plainText : curr.styledText
+            };
     } else if (current.text.endsWith('-') && !current.text.endsWith(' -')) {
-      current.text = current.text.slice(0, -1) + curr.text;
+      current.text = current.text.slice(0, -1) + curr.styledText;
     } else {
-      current.text += ' ' + curr.text;
+      current.text += ' ' + curr.styledText;
     }
   }
-  if (current.text.trim()) {
+  if (current.type === 'table' || (current.text && current.text.trim())) {
     blocks.push(current);
   }
 
+  // Normalize table column counts
+  for (const b of blocks) {
+    if (b.type === 'table' && b.rows.length) {
+      const maxCols = Math.max(...b.rows.map((r) => r.length));
+      b.rows = b.rows.map((r) => {
+        const copy = [...r];
+        while (copy.length < maxCols) copy.push('');
+        return copy;
+      });
+    }
+  }
+
   return blocks;
+}
+
+/**
+ * Escape all HTML and re-enable ONLY safe <b> and <i> tags (preserving bold/italic from translation).
+ */
+function formatSafeInlineHtml(raw) {
+  const normalized = (raw || '')
+    .replace(/<\s*b\s*>/gi, '__B_OPEN__')
+    .replace(/<\s*\/\s*b\s*>/gi, '__B_CLOSE__')
+    .replace(/<\s*i\s*>/gi, '__I_OPEN__')
+    .replace(/<\s*\/\s*i\s*>/gi, '__I_CLOSE__');
+
+  return escapeHtml(normalized)
+    .replace(/__B_OPEN__/g, '<strong>')
+    .replace(/__B_CLOSE__/g, '</strong>')
+    .replace(/__I_OPEN__/g, '<em>')
+    .replace(/__I_CLOSE__/g, '</em>');
 }
 
 function renderBlocksToContainer(blocks, container) {
@@ -515,20 +635,43 @@ function renderBlocksToContainer(blocks, container) {
         container.appendChild(currentUl);
       }
       const li = document.createElement('li');
-      li.textContent = b.text.replace(/^[•●◦▪▫▸\-*]\s+/, '');
+      const cleaned = b.text.replace(/^(<b>|<i>)*[•●◦▪▫▸\-*]\s+/, '$1');
+      li.innerHTML = formatSafeInlineHtml(cleaned);
       currentUl.appendChild(li);
       continue;
     }
 
     currentUl = null;
 
-    if (b.type === 'heading') {
+    if (b.type === 'table' && Array.isArray(b.rows) && b.rows.length) {
+      const wrap = document.createElement('div');
+      wrap.className = 'table-wrap';
+      const table = document.createElement('table');
+      const thead = document.createElement('thead');
+      const tbody = document.createElement('tbody');
+
+      b.rows.forEach((row, rIdx) => {
+        const tr = document.createElement('tr');
+        row.forEach((cell) => {
+          const el = document.createElement(rIdx === 0 ? 'th' : 'td');
+          el.innerHTML = formatSafeInlineHtml(cell);
+          tr.appendChild(el);
+        });
+        if (rIdx === 0) thead.appendChild(tr);
+        else tbody.appendChild(tr);
+      });
+
+      table.appendChild(thead);
+      if (tbody.children.length) table.appendChild(tbody);
+      wrap.appendChild(table);
+      container.appendChild(wrap);
+    } else if (b.type === 'heading') {
       const h3 = document.createElement('h3');
-      h3.textContent = b.text;
+      h3.innerHTML = formatSafeInlineHtml(b.text);
       container.appendChild(h3);
     } else if (b.type === 'subheading') {
       const h4 = document.createElement('h4');
-      h4.textContent = b.text;
+      h4.innerHTML = formatSafeInlineHtml(b.text);
       container.appendChild(h4);
     } else if (b.type === 'code') {
       const pre = document.createElement('pre');
@@ -539,7 +682,7 @@ function renderBlocksToContainer(blocks, container) {
       container.appendChild(pre);
     } else {
       const p = document.createElement('p');
-      p.textContent = b.text;
+      p.innerHTML = formatSafeInlineHtml(b.text);
       container.appendChild(p);
     }
   }
@@ -769,21 +912,30 @@ function buildStandaloneHtmlBook(scope) {
           bodyHtml += '<ul>\n';
           inList = true;
         }
-        bodyHtml += `<li>${escapeHtml(b.text.replace(/^[•●◦▪▫▸\-*]\s+/, ''))}</li>\n`;
+        const cleaned = b.text.replace(/^(<b>|<i>)*[•●◦▪▫▸\-*]\s+/, '$1');
+        bodyHtml += `<li>${formatSafeInlineHtml(cleaned)}</li>\n`;
         continue;
       }
       if (inList) {
         bodyHtml += '</ul>\n';
         inList = false;
       }
-      if (b.type === 'heading') {
-        bodyHtml += `<h3>${escapeHtml(b.text)}</h3>\n`;
+      if (b.type === 'table' && Array.isArray(b.rows) && b.rows.length) {
+        bodyHtml += '<div class="table-wrap"><table>\n';
+        b.rows.forEach((row, rIdx) => {
+          const tag = rIdx === 0 ? 'th' : 'td';
+          const cellsHtml = row.map((c) => `<${tag}>${formatSafeInlineHtml(c)}</${tag}>`).join('');
+          bodyHtml += `<tr>${cellsHtml}</tr>\n`;
+        });
+        bodyHtml += '</table></div>\n';
+      } else if (b.type === 'heading') {
+        bodyHtml += `<h3>${formatSafeInlineHtml(b.text)}</h3>\n`;
       } else if (b.type === 'subheading') {
-        bodyHtml += `<h4>${escapeHtml(b.text)}</h4>\n`;
+        bodyHtml += `<h4>${formatSafeInlineHtml(b.text)}</h4>\n`;
       } else if (b.type === 'code') {
         bodyHtml += `<pre><code>${escapeHtml(b.text)}</code></pre>\n`;
       } else {
-        bodyHtml += `<p>${escapeHtml(b.text)}</p>\n`;
+        bodyHtml += `<p>${formatSafeInlineHtml(b.text)}</p>\n`;
       }
     }
     if (inList) bodyHtml += '</ul>\n';
@@ -810,6 +962,10 @@ function buildStandaloneHtmlBook(scope) {
     ul { margin: 0.5em 0 1em 1.5em; }
     li { margin-bottom: 0.4em; }
     pre { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; overflow-x: auto; font-size: 0.88em; direction: ltr; text-align: left; }
+    .table-wrap { overflow-x: auto; margin: 0.8em 0 1.2em; }
+    table { width: 100%; border-collapse: collapse; font-family: system-ui, sans-serif; font-size: 0.9em; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; vertical-align: top; }
+    th { background: #f1f5f9; font-weight: 600; }
     @media print { .page { page-break-after: always; border-bottom: none; } }
   </style>
 </head>

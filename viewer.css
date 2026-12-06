@@ -612,6 +612,37 @@ body.mode-pdf .translation-pane {
   text-align: left;
 }
 
+.translation-content .table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 0.8em 0 1.2em;
+}
+
+.translation-content table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: calc(var(--font-size) * 0.88);
+  line-height: 1.45;
+}
+
+.translation-content th,
+.translation-content td {
+  border: 1px solid var(--border);
+  padding: 7px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.translation-content th {
+  background: var(--surface-alt);
+  font-weight: 600;
+}
+
+.translation-content tr:nth-child(even) td {
+  background: rgba(148, 163, 184, 0.06);
+}
+
 /* Download modal progress */
 .info-text {
   font-size: 13px;
