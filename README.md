@@ -26,7 +26,7 @@ Extension Chrome (Manifest V3) et lecteur web responsive pour lire des livres et
 
 Chrome sur mobile ne prend pas en charge les extensions. Deux options simples :
 
-1. **En tant que site web mobile (Android & iPhone, recommandé)** : publiez ce dépôt sur **GitHub Pages** (*Settings → Pages → Branch `main` / `/ (root)`*) puis ouvrez directement :
+1. **En tant que site web mobile (Android & iPhone, recommandé)** : ouvrez directement :
    `https://dohlas.github.io/Traducteur_livre_PDF_via_Extension_navigateur/`
    Sur petit écran, l'interface passe automatiquement en mode liseuse plein écran.
 2. **Via un navigateur mobile compatible (Android)** : installez **Kiwi Browser**, compressez ce dossier en `.zip`, puis importez le `.zip` dans *Extensions*.
