@@ -361,7 +361,12 @@ async function extractStructuredBlocksFromPage(pageNum) {
   const textContent = await page.getTextContent();
   const styles = textContent.styles || {};
   const items = textContent.items.filter((item) => item.str && item.str.trim().length > 0);
-  if (!items.length) return [];
+  if (!items.length) {
+    const vp1 = page.getViewport({ scale: 1 });
+    return await resolveFigureGaps(page, [
+      { type: 'figure_gap', pdfYTop: vp1.height - 10, pdfYBottom: 10 }
+    ], true);
+  }
 
   // Sort top-to-bottom, then left-to-right
   items.sort((a, b) => {
@@ -537,8 +542,71 @@ async function extractStructuredBlocksFromPage(pageNum) {
     return false;
   }
 
+  // Check if page contains images or vector diagrams
+  let hasImage = false;
+  let drawOps = 0;
+  try {
+    const opList = await page.getOperatorList();
+    const OPS = pdfjsLib.OPS;
+    for (const fn of opList.fnArray) {
+      if (
+        fn === OPS.paintImageXObject ||
+        fn === OPS.paintInlineImageXObject ||
+        fn === OPS.paintImageMaskXObject
+      ) {
+        hasImage = true;
+      } else if (fn === OPS.stroke || fn === OPS.fill || fn === OPS.eoFill) {
+        drawOps++;
+      }
+    }
+  } catch {}
+
+  const pageHasGraphics = hasImage || drawOps >= 15;
+  const pageViewport1 = page.getViewport({ scale: 1 });
+  const pageHeight = pageViewport1.height;
+
+  // On graphic pages, collapse contiguous bands of short/scattered diagram labels into figure_gap regions
+  const filteredLines = [];
+  if (pageHasGraphics) {
+    const isDiagramLabel = (line, idx) => {
+      const t = line.plainText;
+      if (/^(Figure|Fig\.?|Table|Tableau|Sch[eé]ma)\s+\d+/i.test(t)) return false;
+      if (isTocLike(line, idx)) return false;
+      if (line.fontSize >= medianFont * 1.32) return false;
+      // Normal prose lines are longer and single-column; diagram labels are short or multi-column fragments
+      if (t.length >= 62 && line.cells.length < 2) return false;
+      return true;
+    };
+
+    let i = 0;
+    while (i < textLines.length) {
+      if (!isDiagramLabel(textLines[i], i)) {
+        filteredLines.push({ kind: 'line', line: textLines[i], origIdx: i });
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j + 1 < textLines.length && isDiagramLabel(textLines[j + 1], j + 1)) {
+        j++;
+      }
+      const count = j - i + 1;
+      const spanY = textLines[i].y - textLines[j].y;
+      if (count >= 4 && spanY >= 75) {
+        const yTop = i === 0 ? pageHeight - 16 : Math.min(pageHeight - 16, textLines[i].y + textLines[i].fontSize + 18);
+        const yBottom = j === textLines.length - 1 ? 24 : Math.max(24, textLines[j].y - 12);
+        filteredLines.push({ kind: 'figure_gap', pdfYTop: yTop, pdfYBottom: yBottom });
+      } else {
+        for (let k = i; k <= j; k++) {
+          filteredLines.push({ kind: 'line', line: textLines[k], origIdx: k });
+        }
+      }
+      i = j + 1;
+    }
+  } else {
+    textLines.forEach((line, idx) => filteredLines.push({ kind: 'line', line, origIdx: idx }));
+  }
+
   function classifyLine(line, idx) {
-    // Table row if this line and an adjacent line both have >= 2 distinct columns
     const prevCells = idx > 0 ? textLines[idx - 1].cells.length : 0;
     const nextCells = idx < textLines.length - 1 ? textLines[idx + 1].cells.length : 0;
     if (line.cells.length >= 2 && (prevCells >= 2 || nextCells >= 2) && !isTocLike(line, idx)) {
@@ -572,49 +640,55 @@ async function extractStructuredBlocksFromPage(pageNum) {
     };
   }
 
-  const pageViewport1 = page.getViewport({ scale: 1 });
-  const pageHeight = pageViewport1.height;
-
   const blocks = [];
-  if (pageHeight - textLines[0].y > 120) {
-    blocks.push({ type: 'figure_gap', pdfYTop: pageHeight - 20, pdfYBottom: textLines[0].y + textLines[0].fontSize + 6 });
-  }
+  let current = null;
+  let prevLine = null;
 
-  let current = makeBlock(classifyLine(textLines[0], 0), textLines[0]);
+  for (const item of filteredLines) {
+    if (item.kind === 'figure_gap') {
+      if (current) {
+        blocks.push(current);
+        current = null;
+      }
+      blocks.push({ type: 'figure_gap', pdfYTop: item.pdfYTop, pdfYBottom: item.pdfYBottom });
+      prevLine = null;
+      continue;
+    }
 
-  for (let i = 1; i < textLines.length; i++) {
-    const prev = textLines[i - 1];
-    const curr = textLines[i];
-    const currType = classifyLine(curr, i);
-    const gap = prev.y - curr.y;
+    const curr = item.line;
+    const currType = classifyLine(curr, item.origIdx);
 
-    const isFigureGap = gap > Math.max(70, medianGap * 4.2);
+    if (!current) {
+      if (pageHasGraphics && !blocks.length && pageHeight - curr.y > 120) {
+        blocks.push({ type: 'figure_gap', pdfYTop: pageHeight - 20, pdfYBottom: curr.y + curr.fontSize + 6 });
+      }
+      current = makeBlock(currType, curr);
+      prevLine = curr;
+      continue;
+    }
+
+    const gap = prevLine.y - curr.y;
+    const isFigureGap = pageHasGraphics && gap > Math.max(70, medianGap * 4.2);
     const isBigGap = gap > medianGap * 1.32;
     const typeChanged = currType !== current.type;
     const isNewList = currType === 'list';
     const isToc = currType === 'toc' || current.type === 'toc';
     const isHeading = currType === 'heading' || currType === 'subheading';
-    const isIndentedNewPara = curr.minX > prev.minX + 10;
+    const isIndentedNewPara = curr.minX > prevLine.minX + 10;
     const prevShortEnd =
-      prev.maxX < maxLineRight * 0.78 && /[.!?:»"')\]…]$/.test(prev.plainText);
+      prevLine.maxX < maxLineRight * 0.78 && /[.!?:»"')\]…]$/.test(prevLine.plainText);
 
     if (isFigureGap) {
       blocks.push(current);
       blocks.push({
         type: 'figure_gap',
-        pdfYTop: prev.y - 4,
+        pdfYTop: prevLine.y - 4,
         pdfYBottom: curr.y + curr.fontSize + 6
       });
       current = makeBlock(currType, curr);
-      continue;
-    }
-
-    if (current.type === 'table' && currType === 'table' && gap < medianGap * 2.4) {
+    } else if (current.type === 'table' && currType === 'table' && gap < medianGap * 2.4) {
       current.rows.push(curr.cells);
-      continue;
-    }
-
-    if (current.type === 'code' && currType === 'code' && !isBigGap) {
+    } else if (current.type === 'code' && currType === 'code' && !isBigGap) {
       current.text += '\n' + curr.plainText;
     } else if (typeChanged || isBigGap || isNewList || isToc || isHeading || isIndentedNewPara || prevShortEnd) {
       blocks.push(current);
@@ -624,13 +698,15 @@ async function extractStructuredBlocksFromPage(pageNum) {
     } else {
       current.text += ' ' + curr.styledText;
     }
+    prevLine = curr;
   }
-  if (current.type === 'table' || (current.text && current.text.trim())) {
+
+  if (current && (current.type === 'table' || (current.text && current.text.trim()))) {
     blocks.push(current);
   }
 
   const lastLine = textLines[textLines.length - 1];
-  if (lastLine.y > 120) {
+  if (pageHasGraphics && lastLine.y > 120 && (!blocks.length || blocks[blocks.length - 1].type !== 'figure_gap')) {
     blocks.push({ type: 'figure_gap', pdfYTop: lastLine.y - 4, pdfYBottom: 24 });
   }
 
@@ -646,37 +722,14 @@ async function extractStructuredBlocksFromPage(pageNum) {
     }
   }
 
-  // Crop any real figures/images/diagrams from figure_gap regions
-  return await resolveFigureGaps(page, blocks);
+  return await resolveFigureGaps(page, blocks, pageHasGraphics);
 }
 
-async function resolveFigureGaps(page, blocks) {
+async function resolveFigureGaps(page, blocks, pageHasGraphics = true) {
   const gaps = blocks.filter((b) => b.type === 'figure_gap');
-  if (!gaps.length) return blocks;
+  if (!gaps.length || !pageHasGraphics) return blocks.filter((b) => b.type !== 'figure_gap');
 
   try {
-    const opList = await page.getOperatorList();
-    const OPS = pdfjsLib.OPS;
-    let hasImage = false;
-    let drawOps = 0;
-
-    for (const fn of opList.fnArray) {
-      if (
-        fn === OPS.paintImageXObject ||
-        fn === OPS.paintInlineImageXObject ||
-        fn === OPS.paintImageMaskXObject
-      ) {
-        hasImage = true;
-        break;
-      }
-      if (fn === OPS.stroke || fn === OPS.fill || fn === OPS.eoFill) {
-        drawOps++;
-      }
-    }
-
-    if (!hasImage && drawOps < 10) {
-      return blocks.filter((b) => b.type !== 'figure_gap');
-    }
 
     const viewport = page.getViewport({ scale: 1.35 });
     const fullCanvas = document.createElement('canvas');
