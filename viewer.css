@@ -643,6 +643,13 @@ body.mode-pdf .translation-pane {
   background: rgba(148, 163, 184, 0.06);
 }
 
+.translation-content .toc-line {
+  font-size: calc(var(--font-size) * 0.94);
+  line-height: 1.55;
+  margin-bottom: 0.25em;
+  text-align: left;
+}
+
 /* Download modal progress */
 .info-text {
   font-size: 13px;

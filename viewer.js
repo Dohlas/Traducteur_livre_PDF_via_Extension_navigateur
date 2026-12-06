@@ -522,17 +522,34 @@ async function extractStructuredBlocksFromPage(pageNum) {
   const medianGap = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 16;
 
   const maxLineRight = Math.max(...textLines.map((l) => l.maxX));
+  const minPageLeft = Math.min(...textLines.map((l) => l.minX));
+
+  function isTocLike(line, idx) {
+    const t = line.plainText;
+    if (/^\d+(\.\d+)+\s+/.test(t) && t.length < 130) return true;
+    if (/^\d+(\.\d+)*\s+/.test(t) && /\s+\d{1,4}$/.test(t) && t.length < 130) return true;
+    const endsPageNum = /\s+\d{1,4}$/.test(t) && t.length < 110;
+    if (endsPageNum) {
+      const prevEnds = idx > 0 && /\s+\d{1,4}$/.test(textLines[idx - 1].plainText);
+      const nextEnds = idx < textLines.length - 1 && /\s+\d{1,4}$/.test(textLines[idx + 1].plainText);
+      if (prevEnds || nextEnds) return true;
+    }
+    return false;
+  }
 
   function classifyLine(line, idx) {
     // Table row if this line and an adjacent line both have >= 2 distinct columns
     const prevCells = idx > 0 ? textLines[idx - 1].cells.length : 0;
     const nextCells = idx < textLines.length - 1 ? textLines[idx + 1].cells.length : 0;
-    if (line.cells.length >= 2 && (prevCells >= 2 || nextCells >= 2)) {
+    if (line.cells.length >= 2 && (prevCells >= 2 || nextCells >= 2) && !isTocLike(line, idx)) {
       return 'table';
     }
     if (line.fontSize >= medianFont * 1.32 && line.plainText.length < 140) return 'heading';
     if (line.fontSize >= medianFont * 1.15 && line.plainText.length < 100 && !/[.]$/.test(line.plainText)) {
       return 'subheading';
+    }
+    if (isTocLike(line, idx)) {
+      return 'toc';
     }
     if (line.isMono || /^(root@|kali@|\$\s|#\s|sudo\s|apt\s|git\s|cd\s)/.test(line.plainText)) {
       return 'code';
@@ -543,15 +560,20 @@ async function extractStructuredBlocksFromPage(pageNum) {
     return 'paragraph';
   }
 
+  function makeBlock(type, line) {
+    if (type === 'table') return { type: 'table', rows: [line.cells] };
+    if (type === 'toc') {
+      const indent = Math.max(0, Math.round((line.minX - minPageLeft) / 14));
+      return { type: 'toc', indent: Math.min(indent, 6), text: line.styledText };
+    }
+    return {
+      type,
+      text: type === 'code' ? line.plainText : line.styledText
+    };
+  }
+
   const blocks = [];
-  const firstType = classifyLine(textLines[0], 0);
-  let current =
-    firstType === 'table'
-      ? { type: 'table', rows: [textLines[0].cells] }
-      : {
-          type: firstType,
-          text: firstType === 'code' ? textLines[0].plainText : textLines[0].styledText
-        };
+  let current = makeBlock(classifyLine(textLines[0], 0), textLines[0]);
 
   for (let i = 1; i < textLines.length; i++) {
     const prev = textLines[i - 1];
@@ -562,7 +584,9 @@ async function extractStructuredBlocksFromPage(pageNum) {
     const isBigGap = gap > medianGap * 1.32;
     const typeChanged = currType !== current.type;
     const isNewList = currType === 'list';
+    const isToc = currType === 'toc' || current.type === 'toc';
     const isHeading = currType === 'heading' || currType === 'subheading';
+    const isIndentedNewPara = curr.minX > prev.minX + 10;
     const prevShortEnd =
       prev.maxX < maxLineRight * 0.78 && /[.!?:»"')\]…]$/.test(prev.plainText);
 
@@ -573,15 +597,9 @@ async function extractStructuredBlocksFromPage(pageNum) {
 
     if (current.type === 'code' && currType === 'code' && !isBigGap) {
       current.text += '\n' + curr.plainText;
-    } else if (typeChanged || isBigGap || isNewList || isHeading || prevShortEnd) {
+    } else if (typeChanged || isBigGap || isNewList || isToc || isHeading || isIndentedNewPara || prevShortEnd) {
       blocks.push(current);
-      current =
-        currType === 'table'
-          ? { type: 'table', rows: [curr.cells] }
-          : {
-              type: currType,
-              text: currType === 'code' ? curr.plainText : curr.styledText
-            };
+      current = makeBlock(currType, curr);
     } else if (current.text.endsWith('-') && !current.text.endsWith(' -')) {
       current.text = current.text.slice(0, -1) + curr.styledText;
     } else {
@@ -665,6 +683,12 @@ function renderBlocksToContainer(blocks, container) {
       if (tbody.children.length) table.appendChild(tbody);
       wrap.appendChild(table);
       container.appendChild(wrap);
+    } else if (b.type === 'toc') {
+      const div = document.createElement('div');
+      div.className = 'toc-line';
+      if (b.indent) div.style.paddingLeft = `${b.indent * 16}px`;
+      div.innerHTML = formatSafeInlineHtml(b.text);
+      container.appendChild(div);
     } else if (b.type === 'heading') {
       const h3 = document.createElement('h3');
       h3.innerHTML = formatSafeInlineHtml(b.text);
@@ -928,6 +952,9 @@ function buildStandaloneHtmlBook(scope) {
           bodyHtml += `<tr>${cellsHtml}</tr>\n`;
         });
         bodyHtml += '</table></div>\n';
+      } else if (b.type === 'toc') {
+        const pad = b.indent ? ` style="padding-left:${b.indent * 16}px"` : '';
+        bodyHtml += `<div class="toc-line"${pad}>${formatSafeInlineHtml(b.text)}</div>\n`;
       } else if (b.type === 'heading') {
         bodyHtml += `<h3>${formatSafeInlineHtml(b.text)}</h3>\n`;
       } else if (b.type === 'subheading') {
