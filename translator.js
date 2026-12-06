@@ -229,7 +229,7 @@ export async function translateBlocks(blocks, settings) {
           }
         });
       });
-    } else if (b.type !== 'code' && b.text && b.text.trim().length > 0) {
+    } else if (b.type !== 'code' && b.type !== 'figure' && b.text && b.text.trim().length > 0) {
       slots.push({ kind: 'block', blockIdx });
       textsToTranslate.push(b.text);
     }
@@ -291,7 +291,7 @@ export async function translateBlocks(blocks, settings) {
   let tIdx = 0;
   for (let i = 0; i < result.length; i++) {
     const b = result[i];
-    if (b.type === 'code') {
+    if (b.type === 'code' || b.type === 'figure') {
       out.push(b);
     } else if (b.type === 'table') {
       for (let r = 0; r < b.rows.length; r++) {

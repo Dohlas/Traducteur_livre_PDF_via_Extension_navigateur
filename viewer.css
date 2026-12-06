@@ -650,6 +650,19 @@ body.mode-pdf .translation-pane {
   text-align: left;
 }
 
+.translation-content .figure-wrap {
+  margin: 0.9em 0 1.2em;
+  text-align: center;
+}
+
+.translation-content .figure-img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+
 /* Download modal progress */
 .info-text {
   font-size: 13px;

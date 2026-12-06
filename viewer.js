@@ -572,7 +572,14 @@ async function extractStructuredBlocksFromPage(pageNum) {
     };
   }
 
+  const pageViewport1 = page.getViewport({ scale: 1 });
+  const pageHeight = pageViewport1.height;
+
   const blocks = [];
+  if (pageHeight - textLines[0].y > 120) {
+    blocks.push({ type: 'figure_gap', pdfYTop: pageHeight - 20, pdfYBottom: textLines[0].y + textLines[0].fontSize + 6 });
+  }
+
   let current = makeBlock(classifyLine(textLines[0], 0), textLines[0]);
 
   for (let i = 1; i < textLines.length; i++) {
@@ -581,6 +588,7 @@ async function extractStructuredBlocksFromPage(pageNum) {
     const currType = classifyLine(curr, i);
     const gap = prev.y - curr.y;
 
+    const isFigureGap = gap > Math.max(70, medianGap * 4.2);
     const isBigGap = gap > medianGap * 1.32;
     const typeChanged = currType !== current.type;
     const isNewList = currType === 'list';
@@ -589,6 +597,17 @@ async function extractStructuredBlocksFromPage(pageNum) {
     const isIndentedNewPara = curr.minX > prev.minX + 10;
     const prevShortEnd =
       prev.maxX < maxLineRight * 0.78 && /[.!?:»"')\]…]$/.test(prev.plainText);
+
+    if (isFigureGap) {
+      blocks.push(current);
+      blocks.push({
+        type: 'figure_gap',
+        pdfYTop: prev.y - 4,
+        pdfYBottom: curr.y + curr.fontSize + 6
+      });
+      current = makeBlock(currType, curr);
+      continue;
+    }
 
     if (current.type === 'table' && currType === 'table' && gap < medianGap * 2.4) {
       current.rows.push(curr.cells);
@@ -610,6 +629,11 @@ async function extractStructuredBlocksFromPage(pageNum) {
     blocks.push(current);
   }
 
+  const lastLine = textLines[textLines.length - 1];
+  if (lastLine.y > 120) {
+    blocks.push({ type: 'figure_gap', pdfYTop: lastLine.y - 4, pdfYBottom: 24 });
+  }
+
   // Normalize table column counts
   for (const b of blocks) {
     if (b.type === 'table' && b.rows.length) {
@@ -622,7 +646,107 @@ async function extractStructuredBlocksFromPage(pageNum) {
     }
   }
 
-  return blocks;
+  // Crop any real figures/images/diagrams from figure_gap regions
+  return await resolveFigureGaps(page, blocks);
+}
+
+async function resolveFigureGaps(page, blocks) {
+  const gaps = blocks.filter((b) => b.type === 'figure_gap');
+  if (!gaps.length) return blocks;
+
+  try {
+    const opList = await page.getOperatorList();
+    const OPS = pdfjsLib.OPS;
+    let hasImage = false;
+    let drawOps = 0;
+
+    for (const fn of opList.fnArray) {
+      if (
+        fn === OPS.paintImageXObject ||
+        fn === OPS.paintInlineImageXObject ||
+        fn === OPS.paintImageMaskXObject
+      ) {
+        hasImage = true;
+        break;
+      }
+      if (fn === OPS.stroke || fn === OPS.fill || fn === OPS.eoFill) {
+        drawOps++;
+      }
+    }
+
+    if (!hasImage && drawOps < 10) {
+      return blocks.filter((b) => b.type !== 'figure_gap');
+    }
+
+    const viewport = page.getViewport({ scale: 1.35 });
+    const fullCanvas = document.createElement('canvas');
+    fullCanvas.width = Math.floor(viewport.width);
+    fullCanvas.height = Math.floor(viewport.height);
+    const fullCtx = fullCanvas.getContext('2d', { willReadFrequently: true });
+    fullCtx.fillStyle = '#ffffff';
+    fullCtx.fillRect(0, 0, fullCanvas.width, fullCanvas.height);
+    await page.render({ canvasContext: fullCtx, viewport }).promise;
+
+    const resolved = [];
+    for (const b of blocks) {
+      if (b.type !== 'figure_gap') {
+        resolved.push(b);
+        continue;
+      }
+
+      const vyTop = Math.max(0, Math.floor(viewport.convertToViewportPoint(0, b.pdfYTop)[1]));
+      const vyBottom = Math.min(fullCanvas.height, Math.ceil(viewport.convertToViewportPoint(0, b.pdfYBottom)[1]));
+      const cropH = vyBottom - vyTop;
+      if (cropH < 50) continue;
+
+      // Find tight bounding box of non-white pixels in this band
+      const imgData = fullCtx.getImageData(0, vyTop, fullCanvas.width, cropH).data;
+      let minX = fullCanvas.width;
+      let maxX = 0;
+      let minY = cropH;
+      let maxY = 0;
+      let nonWhiteCount = 0;
+
+      for (let y = 0; y < cropH; y += 2) {
+        for (let x = 0; x < fullCanvas.width; x += 2) {
+          const idx = (y * fullCanvas.width + x) * 4;
+          if (imgData[idx] < 242 || imgData[idx + 1] < 242 || imgData[idx + 2] < 242) {
+            nonWhiteCount++;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      if (nonWhiteCount < 40 || maxX <= minX || maxY <= minY) continue;
+
+      const pad = 10;
+      const sx = Math.max(0, minX - pad);
+      const sy = Math.max(0, vyTop + minY - pad);
+      const sw = Math.min(fullCanvas.width - sx, maxX - minX + pad * 2);
+      const sh = Math.min(fullCanvas.height - sy, maxY - minY + pad * 2);
+      if (sw < 30 || sh < 30) continue;
+
+      const cropCanvas = document.createElement('canvas');
+      cropCanvas.width = sw;
+      cropCanvas.height = sh;
+      cropCanvas.getContext('2d').drawImage(fullCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+
+      resolved.push({
+        type: 'figure',
+        dataUrl: cropCanvas.toDataURL('image/webp', 0.88)
+      });
+    }
+
+    fullCanvas.width = 0;
+    fullCanvas.height = 0;
+    return resolved;
+  } catch (err) {
+    console.warn('Figure extraction skipped:', err);
+    return blocks.filter((b) => b.type !== 'figure_gap');
+  }
 }
 
 /**
@@ -682,6 +806,15 @@ function renderBlocksToContainer(blocks, container) {
       table.appendChild(thead);
       if (tbody.children.length) table.appendChild(tbody);
       wrap.appendChild(table);
+      container.appendChild(wrap);
+    } else if (b.type === 'figure' && b.dataUrl) {
+      const wrap = document.createElement('div');
+      wrap.className = 'figure-wrap';
+      const img = document.createElement('img');
+      img.className = 'figure-img';
+      img.src = b.dataUrl;
+      img.alt = 'Figure extraite du document';
+      wrap.appendChild(img);
       container.appendChild(wrap);
     } else if (b.type === 'toc') {
       const div = document.createElement('div');
@@ -952,6 +1085,8 @@ function buildStandaloneHtmlBook(scope) {
           bodyHtml += `<tr>${cellsHtml}</tr>\n`;
         });
         bodyHtml += '</table></div>\n';
+      } else if (b.type === 'figure' && b.dataUrl) {
+        bodyHtml += `<div class="figure-wrap" style="text-align:center;margin:1em 0;"><img src="${b.dataUrl}" style="max-width:100%;height:auto;border-radius:6px;border:1px solid #cbd5e1;" alt="Figure"></div>\n`;
       } else if (b.type === 'toc') {
         const pad = b.indent ? ` style="padding-left:${b.indent * 16}px"` : '';
         bodyHtml += `<div class="toc-line"${pad}>${formatSafeInlineHtml(b.text)}</div>\n`;
