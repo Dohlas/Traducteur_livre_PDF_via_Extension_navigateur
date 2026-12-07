@@ -552,16 +552,27 @@ async function extractStructuredBlocksFromPage(pageNum) {
       if (
         fn === OPS.paintImageXObject ||
         fn === OPS.paintInlineImageXObject ||
-        fn === OPS.paintImageMaskXObject
+        fn === OPS.paintImageMaskXObject ||
+        fn === OPS.paintFormXObjectBegin
       ) {
         hasImage = true;
-      } else if (fn === OPS.stroke || fn === OPS.fill || fn === OPS.eoFill) {
+      } else if (
+        fn === OPS.stroke ||
+        fn === OPS.closeStroke ||
+        fn === OPS.fill ||
+        fn === OPS.eoFill ||
+        fn === OPS.fillStroke ||
+        fn === OPS.eoFillStroke ||
+        fn === OPS.closeFillStroke ||
+        fn === OPS.closeEOFillStroke ||
+        fn === OPS.constructPath
+      ) {
         drawOps++;
       }
     }
   } catch {}
 
-  const pageHasGraphics = hasImage || drawOps >= 15;
+  const pageHasGraphics = hasImage || drawOps >= 12;
   const pageViewport1 = page.getViewport({ scale: 1 });
   const pageHeight = pageViewport1.height;
 
@@ -572,7 +583,7 @@ async function extractStructuredBlocksFromPage(pageNum) {
       const t = line.plainText;
       if (/^(Figure|Fig\.?|Table|Tableau|Sch[eé]ma)\s+\d+/i.test(t)) return false;
       if (isTocLike(line, idx)) return false;
-      if (line.fontSize >= medianFont * 1.32) return false;
+      if (t.length > 15 && line.fontSize >= medianFont * 1.45 && line.fontSize >= 13) return false;
       // Normal prose lines are longer and single-column; diagram labels are short or multi-column fragments
       if (t.length >= 62 && line.cells.length < 2) return false;
       return true;
